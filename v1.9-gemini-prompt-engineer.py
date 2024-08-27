@@ -18,26 +18,62 @@ import base64
 from streamlit_extras.colored_header import colored_header
 from streamlit_extras.app_logo import add_logo
 from annotated_text import annotated_text, annotation
-from PIL import Image
 from streamlit_option_menu import option_menu
 from streamlit_lottie import st_lottie
 import requests
 import re
+import time
+import shutil
+
+# Import PyPDF2
+import PyPDF2
+
+# Create a 'docs' folder if it doesn't exist
+DOCS_FOLDER = "docs"
+os.makedirs(DOCS_FOLDER, exist_ok=True)
 
 # Load environment variables
 load_dotenv()
 
 # Streamlit app
-st.set_page_config(page_title="Gemini 1.5 Flash - 1.5 Pro AI Prompt Generator", page_icon="🤖", layout="wide")
+st.set_page_config(page_title="AI Prompt Engineer", page_icon="⭕", layout="wide")
 
-st.subheader("Automated AI Prompt Engineer (APE)")
+# st.subheader("This is a subheader with a divider", divider="red")
+st.subheader(":blue[Gemini] AI :red[Prompt] :blue[Engineer]", divider="red")
 
-st.video("media/video/720p-final gemini-pro-aug12.mp4", loop=False, autoplay=True, muted=True)
+st.markdown('''
+    :red[Easily] :blue[become] a :red[prompt] :blue[engineering]
+    professional''')
+
+
+# Lottie Animation JSON.  Perfectly centered
+url = requests.get("https://lottie.host/9dc7375c-8c39-440b-a29f-e118a08c78f1/TCHsASemR7.json")
+url_json = dict()
+
+if url.status_code == 200:
+    url_json = url.json()
+else:
+    print("Error in URL")
+
+# Create three columns, with the middle one containing the animation
+col1, col2, col3 = st.columns([1, 2, 1])
+
+with col2:
+    st_lottie(url_json,
+        reverse=True,
+        height=400,
+        width=400,
+        speed=1.5,
+        loop=True,
+        quality='high',
+        key='Mobius',
+    )
 
 # Add logo
 add_logo("media/images/app-logo.png")
 
 tracing_enabled = os.getenv("LANGCHAIN_TRACING_V2")  # Default to False if not set
+os.environ["LANGCHAIN_ENDPOINT"] = "https://api.smith.langchain.com"
 api_key = os.getenv("LANGCHAIN_API_KEY")
 
 # Function to load Lottie animations
@@ -56,7 +92,7 @@ lottie_analysis = load_lottieurl("https://assets5.lottiefiles.com/private_files/
 if 'temperature' not in st.session_state:
     st.session_state.temperature = 0.5
 if 'max_output_tokens' not in st.session_state:
-    st.session_state.max_output_tokens = 8000
+    st.session_state.max_output_tokens = 8192
 if 'model_version' not in st.session_state:
     st.session_state.model_version = "gemini-1.5-flash"
 if 'api_configured' not in st.session_state:
@@ -71,10 +107,10 @@ model_options = ["gemini-1.5-flash", "gemini-1.5-pro", "gemini-1.5-pro-exp-0801"
 st.session_state.model_version = st.sidebar.selectbox("Select Gemini model version:", model_options, index=model_options.index(st.session_state.model_version), key="model_version_select")
 
 # Temperature slider
-st.session_state.temperature = st.sidebar.slider("Temperature", min_value=0.0, max_value=1.0, value=st.session_state.temperature, step=0.1, key="temperature_slider")
+st.session_state.temperature = st.sidebar.slider("Temperature", min_value=0.0, max_value=1.5, value=st.session_state.temperature, step=0.1, key="temperature_slider")
 
 # Max output tokens slider
-st.session_state.max_output_tokens = st.sidebar.slider("Max Output Tokens", min_value=50, max_value=8192, value=st.session_state.max_output_tokens, step=50, key="max_output_tokens_slider")
+st.session_state.max_output_tokens = st.sidebar.slider("Max Output Tokens", min_value=1024, max_value=8192, value=st.session_state.max_output_tokens, step=1024, key="max_output_tokens_slider")
 
 # Function to generate a download link
 def get_download_link(content, filename, text):
@@ -82,20 +118,25 @@ def get_download_link(content, filename, text):
     return f'<a href="data:file/txt;base64,{b64}" download="{filename}">{text}</a>'
 
 # Function to process uploaded file
-def process_uploaded_file(uploaded_file):
-    if uploaded_file.type == "text/csv":
+def process_uploaded_file(uploaded_file, file_type):
+    if file_type == "text/csv":
         df = pd.read_csv(uploaded_file)
         return df.to_string()
-    else:
+    elif file_type == "application/pdf":
+        # PDF handling using PyPDF2
+        pdf_reader = PyPDF2.PdfReader(uploaded_file)
+        num_pages = len(pdf_reader.pages)
+        content = ""
+        for page_num in range(num_pages):
+            page = pdf_reader.pages[page_num]
+            content += page.extract_text()
+        return content
+    elif file_type.startswith('text/'):  # Handle other text files
         content = uploaded_file.getvalue().decode("utf-8")
         return content
-
-# Function to process image
-def process_image(uploaded_file):
-    if uploaded_file.type.startswith('image'):
-        image = Image.open(uploaded_file)
-        return image
-    return None
+    else:  # Handle binary files
+        content = uploaded_file.read()  # Read as bytes
+        return content
 
 # Gemini API setup
 def setup_gemini_api():
@@ -104,15 +145,76 @@ def setup_gemini_api():
         return True
     return False
 
-@traceable # Langsmith Tracing and Observability
+# New function to get system prompt
+def get_system_prompt(task, variables, model_version, temperature, max_output_tokens):
+    return f"""You are an advanced AI prompt engineer assistant integrated into a Streamlit app. Your task is to generate a highly effective Chain of Thought (COT) prompt based on the user's input. Follow these steps:
 
+1. Analyze the task:
+   - Identify the main objective of the user's task
+   - Determine the complexity and scope of the task
+   - Consider any specific domain knowledge required
+
+2. Evaluate the variables:
+   - Examine the provided variables (if any)
+   - Determine how these variables should be incorporated into the prompt
+   - Consider additional relevant variables that might enhance the prompt
+
+3. Consider the Gemini model capabilities:
+   - Adapt the prompt to leverage the strengths of the selected Gemini model ({model_version})
+   - Take into account the current temperature setting ({temperature}) and max token limit ({max_output_tokens})
+
+4. Incorporate COT elements:
+   - Break down the task into logical steps or components
+   - Include prompts for explanations or reasoning at each step
+   - Encourage the model to show its work or thought process
+
+5. Optimize for clarity and specificity:
+   - Use clear, concise language
+   - Avoid ambiguity in instructions
+   - Include specific examples or constraints where appropriate
+
+6. Add context and formatting instructions:
+   - Provide any necessary background information
+   - Specify desired output format (e.g., bullet points, paragraphs, JSON)
+   - Include any relevant data or file analysis instructions if applicable
+
+7. Encourage creativity and problem-solving:
+   - Include prompts for alternative approaches or solutions
+   - Ask for pros and cons of different methods if relevant
+
+8. Incorporate error handling and edge cases:
+   - Prompt the model to consider potential issues or limitations
+   - Ask for validation steps or error checking where appropriate
+
+9. Format the final prompt:
+   - Present the COT prompt in a clear, structured manner
+   - Use appropriate line breaks, numbering, or bullet points for readability
+
+Generate a COT prompt that follows these steps and is optimized for the given task, variables, and selected Gemini model. Ensure the prompt is detailed enough to guide the AI but concise enough to fit within token limits.
+
+Task: {task}
+Variables: {variables}
+Selected Model: {model_version}
+Temperature: {temperature}
+Max Tokens: {max_output_tokens}
+
+Based on the above information, generate an optimal Chain of Thought prompt:
+"""
+
+@traceable # Langsmith Tracing and Observability
 # Function to generate prompt
 def generate_prompt(task, variables=""):
     model = genai.GenerativeModel(st.session_state.model_version)
-    prompt = f"Task: {task}\nVariables: {variables}\nGenerate a Chain of Thought COT prompt based on the given task and variables."
+    system_prompt = get_system_prompt(
+        task, 
+        variables, 
+        st.session_state.model_version, 
+        st.session_state.temperature, 
+        st.session_state.max_output_tokens
+    )
     
     try:
-        response = model.generate_content(prompt,
+        response = model.generate_content(system_prompt,
                                           generation_config=genai.types.GenerationConfig(
                                               temperature=st.session_state.temperature,
                                               max_output_tokens=st.session_state.max_output_tokens,
@@ -123,7 +225,6 @@ def generate_prompt(task, variables=""):
         return None
 
 @traceable # Langsmith Tracing and Observability
-
 # Function to generate test data
 def generate_test_data(topic, num_pairs):
     model = genai.GenerativeModel(st.session_state.model_version)
@@ -171,18 +272,35 @@ if not st.session_state.api_configured:
 
 if st.session_state.api_configured:
     st.sidebar.success("API key configured successfully!")
-    
-# Main content area
-colored_header(
-    label="Gemini 1.5 Flash - Gemini 1.5-Pro - Gemini-1.5-Pro-Exp",
-    description="Automated AI Prompt Engineer (APE). Easily Generate AI Prompts. Easily Create AI Datasets for Fine-Tuning an AI",
-    color_name="red-70"
-)
 
+# Advanced Gemini File Upload functions
+def upload_to_gemini(path, mime_type=None):
+    """Uploads the given file to Gemini."""
+    file = genai.upload_file(path, mime_type=mime_type)
+    st.write(f"Uploaded file '{file.display_name}' as: {file.uri}")
+    return file
+
+def wait_for_files_active(files):
+    """Waits for the given files to be active."""
+    st.write("Waiting for file processing...")
+    for name in (file.name for file in files):
+        file = genai.get_file(name)
+        while file.state.name == "PROCESSING":
+            st.write(".", end="")
+            time.sleep(10)
+            file = genai.get_file(name)
+        if file.state.name != "ACTIVE":
+            raise Exception(f"File {file.name} failed to process")
+    st.write("...all files ready")
+    st.write()
+
+# Main content area st.subheader("_Become_  :red[Prompt] :blue[Engineering] :red[Pro] :cyclone:")
+st.markdown('''
+    :blue[Easily] Generate Prompts :red[and] :blue[Datasets] :red[for] :blue[LLM] :red[Fine] :blue[Tuning]''')
 # Horizontal menu
 selected = option_menu(
     menu_title=None,
-    options=["Generate Prompt", "Analyze File", "Generate Test Data", "Help"],
+    options=["Generate Prompt", "Analyze File", "Generate Dataset", "Help"],
     icons=["robot", "file-earmark-text", "database", "question-circle"],
     menu_icon="cast",
     default_index=0,
@@ -235,35 +353,64 @@ elif selected == "Analyze File":
     
     with col1:
         st.subheader("Analyze Uploaded File")
-        uploaded_file = st.file_uploader("Upload a CSV, TXT, MD, or Image file", type=["csv", "txt", "md", "jpg", "jpeg", "png"], key="file_uploader")
+        uploaded_files = st.file_uploader("Upload files", key="file_uploader", accept_multiple_files=True) 
         
-        if uploaded_file is not None:
-            if uploaded_file.type.startswith('image'):
-                image = process_image(uploaded_file)
-                if image:
-                    st.image(image, caption="Uploaded Image")
-                    # Here you would use any Gemini model to analyze the image
-                    st.info("Image analysis functionality not implemented in this version.")
-            else:
-                file_contents = process_uploaded_file(uploaded_file)
-                st.write("File contents:")
-                st.code(file_contents, language="plaintext")
-            
-            analysis_prompt = st.text_area("Enter analysis prompt:", "Analyze the contents of the uploaded file and provide insights.", key="analysis_prompt")
-            
-            if st.button("Analyze File", key="analyze_button"):
-                with st.spinner("Analyzing file..."):
-                    analysis_result = generate_prompt(f"{analysis_prompt}\n\nFile contents:\n{file_contents}")
-                    if analysis_result:
-                        st.subheader("Analysis Result:")
-                        annotated_text(
-                            annotation(analysis_result, "Analysis", "#afa")
-                        )
+        if uploaded_files:
+            files = []
+            for uploaded_file in uploaded_files:
+                # Save uploaded file to the 'docs' folder
+                file_path = os.path.join(DOCS_FOLDER, uploaded_file.name)
+                with open(file_path, "wb") as f:
+                    f.write(uploaded_file.getbuffer())
+
+                # Upload to Gemini
+                file = upload_to_gemini(file_path)
+                files.append(file)
+
+            # Wait for files to be active
+            wait_for_files_active(files)
+
+            # Create the model
+            generation_config = {
+                "temperature": st.session_state.temperature,  # Use session state temperature
+                "top_p": 0.95,
+                "top_k": 64,
+                "max_output_tokens": st.session_state.max_output_tokens,  # Use session state max tokens
+                "response_mime_type": "text/plain",
+            }
+
+            model = genai.GenerativeModel(
+                model_name=st.session_state.model_version,  # Use session state model version
+                generation_config=generation_config,
+                tools='code_execution',
+            )
+
+            # Start chat session with all uploaded files
+            chat_session = model.start_chat(
+                history=[
+                    {
+                        "role": "user",
+                        "parts": files,  # Include all uploaded files
+                    }
+                ]
+            )
+
+            # Chat interface
+            user_input = st.text_area("Enter your message:")
+            if st.button("Send"):
+                response = chat_session.send_message(user_input)
+                st.write("Gemini:", response.text)
+
+            # Option to clear the docs folder
+            if st.button("Clear Uploaded Files"):
+                shutil.rmtree(DOCS_FOLDER)
+                os.makedirs(DOCS_FOLDER)
+                st.success("All uploaded files have been cleared.")
     
     with col2:
         st_lottie(lottie_analysis, height=300, key="lottie_analysis")
 
-elif selected == "Generate Test Data":
+elif selected == "Generate Dataset":
     st.subheader("Generate Test Dataset for Fine Tuning an LLM")
     topic = st.text_input("Enter your text or topic here:", key="test_data_topic")
     num_pairs = st.number_input("Number of conversation pairs to generate:", min_value=1, max_value=100, value=10, step=1, key="num_pairs")
@@ -290,41 +437,43 @@ elif selected == "Generate Test Data":
 elif selected == "Help":
     st.subheader("How to Use This App")
     st.markdown("""
-    1. **Generate Prompt**:
-       - Enter your task in the text area.
-       - Optionally, provide input variables separated by commas.
-       - Click "Generate Prompt" to create an AI-generated prompt.
-       - Download the generated prompt as a .txt or JSONL file.
+1. **Generate Prompt**:
+   - Enter your task in the text area.
+   - Optionally, provide input variables separated by commas.
+   - Click "Generate Prompt" to create an AI-generated prompt.
+   - Download the generated prompt as a .txt or JSONL file.
 
-    2. **Analyze File**:
-       - Upload a CSV, TXT, Markdown MD, or image file.
-       - Enter an analysis prompt to guide the AI.
-       - Click "Analyze File" to get insights about the uploaded file.
+2. **Analyze File**:
+   - **Upload multiple files** of any type supported by Gemini (CSV, TXT, MD, PDF, images, audio, video, etc.).
+   - **Enter an analysis prompt** to guide the AI in analyzing the uploaded files.
+   - Click "Analyze File" to initiate the analysis. The AI will process the files and provide insights based on your prompt.
+   - **Engage in a chat with the AI** about the uploaded files. Enter your message in the text area and click "Send". The AI will respond based on the file content and your previous messages.
+   - Use the "Clear Uploaded Files" button to remove all uploaded files from the app.
 
-    3. **Generate Test Data conversation paris and datasets for Fine Tuning AI/LLM Models**:
-       - Enter a topic or text for test data (also referred to as synthetic data) generation.
-       - Specify the number of conversation pairs to generate.
-       - Click "Generate Test Data" to create conversation pairs.
-       - Download the generated conversation pairs data as JSON or JSONL
+3. **Generate Synthetic Data conversation pairs and datasets for Fine Tuning AI/LLM Models**:
+   - Enter a topic or text for test data (also referred to as synthetic data) generation.
+   - Specify the number of conversation pairs to generate.
+   - Click "Generate Test Data" to create conversation pairs.
+   - Download the generated conversation pairs data in JSON or JSONL format for fine tuning an LLM.
 
-    4. **Sidebar Options**:
-       - Enter your Gemini API key.
-       - Select the Gemini model version.
-       - Adjust temperature and max output tokens for generation.
+4. **Sidebar Options**:
+   - Enter your Gemini API key.
+   - Select the Gemini model version.
+   - Adjust temperature and max output tokens for generation.
 
-    5. **Tips for Better Results**:
-       - Be specific in your task description.
-       - Experiment with different temperature settings.
-       - For file analysis, provide clear instructions in the analysis prompt.
+5. **Tips for Better Results**:
+   - Be specific in your task description.
+   - Experiment with different temperature settings.
+   - For file analysis, provide clear instructions in the analysis prompt.
     """)
 
     st.subheader("FAQ")
     faq = {
-        "What is the Gemini API?": "The Gemini API is Google's latest and most capable AI model for text generation and analysis.",
+        "What is the Gemini API?": "The Gemini API is Google's latest and most capable AI model for text generation and analysis. It also supports analyzing various file types, including images, audio, and video.",
         "How do I get an API key?": "You can obtain a Free Gemini API key by signing up at Google AI Studio https://aistudio.google.com.",
-        "What file types are supported?": "Currently, the app supports CSV, TXT, Markdown MD, and image file formats for analysis.",
+        "What file types are supported?": "The app supports all file types that the Gemini API can handle, including CSV, TXT, Markdown (MD), PDF, images, audio, and video.",
         "Is my data secure?": "Yes! Your data and API key are processed locally and not stored on any servers. Always ensure you're using the app from a trusted source.",
-        "What's the difference between the models?": "The flash model is faster and as of Aug 10, 2024 has advanced PDF unstructured text regognition, while the pro models offer larger context windows and more advanced capabilities.",
+        "What's the difference between the models?": "The flash model is faster and as of Aug 10, 2024 has advanced PDF unstructured text recognition, while the pro models offer larger context windows and more advanced capabilities.",
         "Can I use audio, images or video with all models?": "Yes, all Gemini 1.5 models support multimodal inputs including images, audio, and video.",
         "What are the token limits?": "The flash model has an input limit of 1,048,576 tokens, while the pro models can handle up to 2,000,000 tokens. All models have an output limit of 8,192 tokens."
     }
@@ -345,8 +494,7 @@ st.sidebar.warning(
 )
 
 # Add version information
-st.sidebar.info(f"App Version: 1.7.0 | Using Gemini Model: {st.session_state.model_version}")
-
+st.sidebar.info(f"App Version: 1.9.0 | Using Gemini Model: {st.session_state.model_version}")
 # Debug Information (only visible when running in debug mode)
 if os.environ.get("DEBUG_MODE") == "True":
     st.sidebar.subheader("Debug Information")
@@ -373,7 +521,20 @@ except Exception as e:
 # Add a collapsible section for release notes
 with st.sidebar.expander("Release Notes"):
     st.markdown("""
-     ### Version 1.8.0
+    
+    ### Version 1.95
+
+- **Advanced File Upload and Chat:**
+    - You can now upload multiple files of any type supported by Gemini.
+    - The AI can analyze all uploaded files together, providing a more comprehensive analysis.
+    - You can engage in a chat with the AI about the uploaded files, asking questions and getting responses based on the file content.
+- **Enhanced User Interface:**
+    - The "Analyze File" section now has a dedicated chat interface for interacting with the AI.
+    - The file upload area supports drag-and-drop for easier file selection.
+- **Improved Performance:**
+    - The app now waits for all uploaded files to be processed by Gemini before starting the analysis, ensuring accurate results.            
+    
+    ### Version 1.8.0
     - Added Langsmith for LLM Analysis, Tracing and Observability 
                           
     ### Version 1.7.0
