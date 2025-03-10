@@ -33,8 +33,6 @@ LangSmith is a tool for observing, debugging, dataset creation, cost analysis an
 
 Key features include:
 
-![2-Langsmith-aiengineeringforgrandmas](https://github.com/user-attachments/assets/1f68ae84-3986-4aa2-aefc-1543526698b3)
-
 
 - 🐞 Real-time debugging and performance optimization
 - 👥 Collaboration tools for sharing chain traces
